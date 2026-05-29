@@ -1,215 +1,301 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
-import '../models/group.dart';
+import '../models/member.dart';
 import '../services/local_storage_service.dart';
-import '../services/supabase_service.dart';
-import 'auth_controller.dart';
+
+class SpenseGroup {
+  final String id;
+  final String name;
+  final String? imageUrl;
+  final List<Member> members;
+  final String createdByUserId;
+  final DateTime createdAt;
+
+  const SpenseGroup({
+    required this.id,
+    required this.name,
+    this.imageUrl,
+    required this.members,
+    required this.createdByUserId,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'imageUrl': imageUrl,
+        'members': members.map((m) => m.toJson()).toList(),
+        'createdByUserId': createdByUserId,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory SpenseGroup.fromJson(Map<String, dynamic> json) => SpenseGroup(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        imageUrl: json['imageUrl'] as String?,
+        members: (json['members'] as List<dynamic>)
+            .map((m) => Member.fromJson(m as Map<String, dynamic>))
+            .toList(),
+        createdByUserId: json['createdByUserId'] as String,
+        createdAt: DateTime.parse(json['createdAt'] as String),
+      );
+}
+
+class GroupExpense {
+  final String id;
+  final String groupId;
+  final String description;
+  final double amount;
+  final String paidByMemberId;
+  final Map<String, double> splits;
+  final DateTime date;
+  final String? category;
+
+  const GroupExpense({
+    required this.id,
+    required this.groupId,
+    required this.description,
+    required this.amount,
+    required this.paidByMemberId,
+    required this.splits,
+    required this.date,
+    this.category,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'groupId': groupId,
+        'description': description,
+        'amount': amount,
+        'paidByMemberId': paidByMemberId,
+        'splits': splits,
+        'date': date.toIso8601String(),
+        'category': category,
+      };
+
+  factory GroupExpense.fromJson(Map<String, dynamic> json) => GroupExpense(
+        id: json['id'] as String,
+        groupId: json['groupId'] as String,
+        description: json['description'] as String,
+        amount: (json['amount'] as num).toDouble(),
+        paidByMemberId: json['paidByMemberId'] as String,
+        splits: (json['splits'] as Map<String, dynamic>).map(
+          (k, v) => MapEntry(k, (v as num).toDouble()),
+        ),
+        date: DateTime.parse(json['date'] as String),
+        category: json['category'] as String?,
+      );
+}
 
 class GroupController extends GetxController {
-  final _localStorage = LocalStorageService();
-  final _supabaseService = SupabaseService();
-  final _authController = Get.find<AuthController>();
-  final _uuid = const Uuid();
-  
-  // Observable variables
-  final RxList<Group> groups = <Group>[].obs;
-  final Rx<Group?> selectedGroup = Rx<Group?>(null);
+  static const _uuid = Uuid();
+  static const _groupsKey = 'spense_groups_v1';
+  static const _expensesKey = 'spense_group_expenses_v1';
+
+  final _storage = LocalStorageService();
+
+  final RxList<SpenseGroup> groups = <SpenseGroup>[].obs;
+  final Rx<SpenseGroup?> selectedGroup = Rx<SpenseGroup?>(null);
+  final RxList<GroupExpense> groupExpenses = <GroupExpense>[].obs;
   final RxBool isLoading = false.obs;
-  final RxString errorMessage = ''.obs;
-  
+
+  static const _currentUserId = 'user_self';
+
+  static final _selfMember = Member(
+    id: _currentUserId,
+    name: 'You',
+    color: const Color(0xFF059669),
+  );
+
+  static const _memberColors = [
+    Color(0xFF3B82F6),
+    Color(0xFFA855F7),
+    Color(0xFFF59E0B),
+    Color(0xFFEC4899),
+    Color(0xFF06B6D4),
+    Color(0xFFEF4444),
+    Color(0xFF10B981),
+    Color(0xFF8B5CF6),
+  ];
+
+  Member get selfMember => _selfMember;
+
+  Member getMember(String id) {
+    if (id == _currentUserId) return _selfMember;
+    for (final group in groups) {
+      final found = group.members.where((m) => m.id == id);
+      if (found.isNotEmpty) return found.first;
+    }
+    return Member(id: id, name: 'Unknown', color: const Color(0xFF64748B));
+  }
+
+  Color getColorForIndex(int index) => _memberColors[index % _memberColors.length];
+
   @override
   void onInit() {
     super.onInit();
-    // Load groups from local storage
-    _loadGroupsFromStorage();
-    // Fetch groups from Supabase
-    fetchGroups();
+    _loadFromStorage();
   }
-  
-  // Load groups from local storage
-  void _loadGroupsFromStorage() {
-    final storedGroups = _localStorage.getAllGroups();
-    if (storedGroups.isNotEmpty) {
-      groups.value = storedGroups;
-    }
-  }
-  
-  // Fetch groups from Supabase
-  Future<void> fetchGroups() async {
-    final userId = _authController.currentUser.value?.id;
-    if (userId == null) return;
-    
-    isLoading.value = true;
-    errorMessage.value = '';
-    
-    try {
-      final groupsData = await _supabaseService.getUserGroups(userId);
-      
-      if (groupsData.isNotEmpty) {
-        final fetchedGroups = groupsData.map((data) => Group.fromJson(data)).toList();
-        
-        // Update local storage
-        await _localStorage.saveGroups(fetchedGroups);
-        
-        // Update observable
-        groups.value = fetchedGroups;
-      }
-    } catch (e) {
-      errorMessage.value = 'Error fetching groups: $e';
-    } finally {
-      isLoading.value = false;
-    }
-  }
-  
-  // Create a new group
-  Future<bool> createGroup(String name, List<String> memberIds, {String? imageUrl}) async {
-    final userId = _authController.currentUser.value?.id;
-    if (userId == null) {
-      errorMessage.value = 'No user logged in';
-      return false;
-    }
-    
-    isLoading.value = true;
-    errorMessage.value = '';
-    
-    try {
-      // Ensure creator is included in members
-      if (!memberIds.contains(userId)) {
-        memberIds.add(userId);
-      }
-      
-      final now = DateTime.now();
-      final group = Group(
-        id: _uuid.v4(),
-        name: name,
-        imageUrl: imageUrl,
-        memberIds: memberIds,
-        createdByUserId: userId,
-        createdAt: now,
-        updatedAt: now,
-        syncStatus: 1, // Pending sync
-      );
-      
-      // Save to Supabase
-      final response = await _supabaseService.createGroup(group.toJson());
-      
-      if (response != null) {
-        // Use the ID from Supabase
-        final createdGroup = Group.fromJson(response);
-        
-        // Save to local storage
-        await _localStorage.saveGroup(createdGroup);
-        
-        // Update observable
-        groups.add(createdGroup);
-        selectedGroup.value = createdGroup;
-        
-        return true;
-      } else {
-        // Failed to create on server, save locally with pending sync
-        await _localStorage.saveGroup(group);
-        groups.add(group);
-        selectedGroup.value = group;
-        
-        // Will sync later when connectivity restored
-        return true;
-      }
-    } catch (e) {
-      errorMessage.value = 'Error creating group: $e';
-      return false;
-    } finally {
-      isLoading.value = false;
-    }
-  }
-  
-  // Add a member to a group
-  Future<bool> addGroupMember(String groupId, String memberId) async {
-    isLoading.value = true;
-    errorMessage.value = '';
-    
-    try {
-      // Get current group
-      final group = groups.firstWhere((g) => g.id == groupId);
-      
-      // Check if member already exists
-      if (group.memberIds.contains(memberId)) {
-        return true; // Member already in group
-      }
-      
-      // Add to backend
-      final success = await _supabaseService.addGroupMember(groupId, memberId);
-      
-      if (success) {
-        // Update local model
-        final updatedMemberIds = List<String>.from(group.memberIds)..add(memberId);
-        final updatedGroup = group.copyWith(
-          memberIds: updatedMemberIds,
-          updatedAt: DateTime.now(),
+
+  Future<void> _loadFromStorage() async {
+    await _storage.init();
+
+    final groupsJson = _storage.getSettings(_groupsKey);
+    if (groupsJson != null) {
+      try {
+        final List<dynamic> decoded = jsonDecode(groupsJson as String);
+        groups.assignAll(
+          decoded.map((e) => SpenseGroup.fromJson(e as Map<String, dynamic>)),
         );
-        
-        // Save to local storage
-        await _localStorage.saveGroup(updatedGroup);
-        
-        // Update observable
-        final index = groups.indexWhere((g) => g.id == groupId);
-        groups[index] = updatedGroup;
-        
-        if (selectedGroup.value?.id == groupId) {
-          selectedGroup.value = updatedGroup;
-        }
+      } catch (_) {}
+    }
+
+    final expensesJson = _storage.getSettings(_expensesKey);
+    if (expensesJson != null) {
+      try {
+        final List<dynamic> decoded = jsonDecode(expensesJson as String);
+        groupExpenses.assignAll(
+          decoded.map((e) => GroupExpense.fromJson(e as Map<String, dynamic>)),
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _persistGroups() async {
+    await _storage.saveSettings(
+      _groupsKey,
+      jsonEncode(groups.map((g) => g.toJson()).toList()),
+    );
+  }
+
+  Future<void> _persistExpenses() async {
+    await _storage.saveSettings(
+      _expensesKey,
+      jsonEncode(groupExpenses.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  List<GroupExpense> getExpensesForGroup(String groupId) {
+    return groupExpenses.where((e) => e.groupId == groupId).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+  }
+
+  Map<String, double> calculateBalances(String groupId) {
+    final expenses = getExpensesForGroup(groupId);
+    final balances = <String, double>{};
+
+    for (final expense in expenses) {
+      balances[expense.paidByMemberId] =
+          (balances[expense.paidByMemberId] ?? 0) + expense.amount;
+
+      expense.splits.forEach((userId, amount) {
+        balances[userId] = (balances[userId] ?? 0) - amount;
+      });
+    }
+
+    return balances;
+  }
+
+  double getMyBalance(String groupId) {
+    final balances = calculateBalances(groupId);
+    return balances[_currentUserId] ?? 0;
+  }
+
+  double getTotalGroupSpending(String groupId) {
+    return getExpensesForGroup(groupId).fold(0.0, (sum, e) => sum + e.amount);
+  }
+
+  List<Map<String, dynamic>> getSettlements(String groupId) {
+    final balances = calculateBalances(groupId);
+    final settlements = <Map<String, dynamic>>[];
+
+    final debtors = <MapEntry<String, double>>[];
+    final creditors = <MapEntry<String, double>>[];
+
+    balances.forEach((userId, balance) {
+      if (balance < -0.01) debtors.add(MapEntry(userId, balance));
+      if (balance > 0.01) creditors.add(MapEntry(userId, balance));
+    });
+
+    debtors.sort((a, b) => a.value.compareTo(b.value));
+    creditors.sort((a, b) => b.value.compareTo(a.value));
+
+    int i = 0, j = 0;
+    while (i < debtors.length && j < creditors.length) {
+      final amount = [(-debtors[i].value), creditors[j].value].reduce((a, b) => a < b ? a : b);
+      if (amount > 0.01) {
+        settlements.add({
+          'from': debtors[i].key,
+          'to': creditors[j].key,
+          'amount': double.parse(amount.toStringAsFixed(2)),
+        });
       }
-      
-      return success;
-    } catch (e) {
-      errorMessage.value = 'Error adding group member: $e';
-      return false;
-    } finally {
-      isLoading.value = false;
+      debtors[i] = MapEntry(debtors[i].key, debtors[i].value + amount);
+      creditors[j] = MapEntry(creditors[j].key, creditors[j].value - amount);
+      if (debtors[i].value.abs() < 0.01) i++;
+      if (creditors[j].value.abs() < 0.01) j++;
     }
+
+    return settlements;
   }
-  
-  // Select a group
-  void selectGroup(String groupId) {
-    try {
-      final group = groups.firstWhere((g) => g.id == groupId);
-      selectedGroup.value = group;
-    } catch (e) {
-      errorMessage.value = 'Group not found: $e';
-    }
+
+  void createGroup(String name, List<Member> members) {
+    final allMembers = [_selfMember, ...members];
+    final group = SpenseGroup(
+      id: 'grp_${_uuid.v4().substring(0, 8)}',
+      name: name,
+      members: allMembers,
+      createdByUserId: _currentUserId,
+      createdAt: DateTime.now(),
+    );
+    groups.add(group);
+    _persistGroups();
   }
-  
-  // Leave a group
-  Future<bool> leaveGroup(String groupId) async {
-    final userId = _authController.currentUser.value?.id;
-    if (userId == null) {
-      errorMessage.value = 'No user logged in';
-      return false;
-    }
-    
-    isLoading.value = true;
-    errorMessage.value = '';
-    
-    try {
-      // For simplicity, we'll just remove the user from the group
-      // In a real app, you might want to handle the case where the user is the creator
-      final success = await _supabaseService.addGroupMember(groupId, userId);
-      
-      if (success) {
-        // Remove group from local storage and list
-        await _localStorage.deleteGroup(groupId);
-        groups.removeWhere((g) => g.id == groupId);
-        
-        if (selectedGroup.value?.id == groupId) {
-          selectedGroup.value = groups.isNotEmpty ? groups.first : null;
-        }
-      }
-      
-      return success;
-    } catch (e) {
-      errorMessage.value = 'Error leaving group: $e';
-      return false;
-    } finally {
-      isLoading.value = false;
-    }
+
+  void addExpenseToGroup({
+    required String groupId,
+    required String description,
+    required double amount,
+    required String paidByMemberId,
+    required Map<String, double> splits,
+    String? category,
+  }) {
+    final expense = GroupExpense(
+      id: 'gexp_${_uuid.v4().substring(0, 8)}',
+      groupId: groupId,
+      description: description,
+      amount: amount,
+      paidByMemberId: paidByMemberId,
+      splits: splits,
+      date: DateTime.now(),
+      category: category,
+    );
+    groupExpenses.add(expense);
+    _persistExpenses();
   }
-} 
+
+  void splitTransactionToGroup({
+    required String groupId,
+    required String description,
+    required double amount,
+    String? category,
+  }) {
+    final group = groups.firstWhere((g) => g.id == groupId);
+    final equalSplit = amount / group.members.length;
+    final splits = <String, double>{};
+    for (final member in group.members) {
+      splits[member.id] = double.parse(equalSplit.toStringAsFixed(2));
+    }
+
+    addExpenseToGroup(
+      groupId: groupId,
+      description: description,
+      amount: amount,
+      paidByMemberId: _currentUserId,
+      splits: splits,
+      category: category,
+    );
+  }
+}

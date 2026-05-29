@@ -73,6 +73,9 @@ coverage/
 # Credentials
 **/credentials.json
 
+# Real SMS export — contains personal financial data, keep local only
+db/sms_samples.md
+
 # Skills & agent tooling
 .agents/
 design-system/

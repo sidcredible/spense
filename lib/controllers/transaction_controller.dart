@@ -1,146 +1,92 @@
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../models/transaction.dart';
+import '../services/contact_service.dart';
+import '../services/local_storage_service.dart';
 
 class TransactionController extends GetxController {
   final RxList<Transaction> transactions = <Transaction>[].obs;
   final RxDouble weeklySpending = 0.0.obs;
   final RxDouble lastWeekSpending = 0.0.obs;
+  final RxInt newSyncCount = 0.obs;
+
+  final _storage = LocalStorageService();
 
   @override
   void onInit() {
     super.onInit();
-    _loadMockData();
+    _loadFromStorage();
   }
 
-  void _loadMockData() {
-    final now = DateTime.now();
-    transactions.value = [
-      Transaction(
-        id: 't1',
-        amount: 480,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'GPay',
-        merchant: 'Zomato',
-        category: TransactionCategory.food,
-        date: now.subtract(const Duration(hours: 1)),
-      ),
-      Transaction(
-        id: 't2',
-        amount: 230,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'PhonePe',
-        merchant: 'Uber',
-        category: TransactionCategory.transport,
-        date: now.subtract(const Duration(hours: 4)),
-      ),
-      Transaction(
-        id: 't3',
-        amount: 1299,
-        type: PaymentType.debit,
-        mode: PaymentMode.card,
-        channel: 'HDFC',
-        merchant: 'Amazon',
-        category: TransactionCategory.shopping,
-        date: now.subtract(const Duration(hours: 8)),
-      ),
-      Transaction(
-        id: 't4',
-        amount: 320,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'GPay',
-        merchant: 'Swiggy',
-        category: TransactionCategory.food,
-        date: now.subtract(const Duration(days: 1, hours: 2)),
-      ),
-      Transaction(
-        id: 't5',
-        amount: 649,
-        type: PaymentType.debit,
-        mode: PaymentMode.card,
-        channel: 'SBI',
-        merchant: 'Netflix',
-        category: TransactionCategory.subscriptions,
-        date: now.subtract(const Duration(days: 1, hours: 10)),
-      ),
-      Transaction(
-        id: 't6',
-        amount: 890,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'Paytm',
-        merchant: 'Reliance Fresh',
-        category: TransactionCategory.groceries,
-        date: now.subtract(const Duration(days: 2)),
-      ),
-      Transaction(
-        id: 't7',
-        amount: 2000,
-        type: PaymentType.debit,
-        mode: PaymentMode.card,
-        channel: 'HDFC',
-        merchant: 'HP Petrol',
-        category: TransactionCategory.transport,
-        date: now.subtract(const Duration(days: 2, hours: 5)),
-      ),
-      Transaction(
-        id: 't8',
-        amount: 45000,
-        type: PaymentType.credit,
-        mode: PaymentMode.netBanking,
-        channel: 'HDFC',
-        merchant: 'Salary',
-        description: 'Monthly Salary',
-        category: TransactionCategory.salary,
-        date: now.subtract(const Duration(days: 3)),
-      ),
-      Transaction(
-        id: 't9',
-        amount: 350,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'GPay',
-        merchant: 'Starbucks',
-        category: TransactionCategory.food,
-        date: now.subtract(const Duration(days: 3, hours: 3)),
-      ),
-      Transaction(
-        id: 't10',
-        amount: 1500,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'PhonePe',
-        merchant: 'Apollo Pharmacy',
-        category: TransactionCategory.health,
-        date: now.subtract(const Duration(days: 4)),
-      ),
-      Transaction(
-        id: 't11',
-        amount: 199,
-        type: PaymentType.debit,
-        mode: PaymentMode.card,
-        channel: 'ICICI',
-        merchant: 'Spotify',
-        category: TransactionCategory.subscriptions,
-        date: now.subtract(const Duration(days: 5)),
-      ),
-      Transaction(
-        id: 't12',
-        amount: 2400,
-        type: PaymentType.debit,
-        mode: PaymentMode.upi,
-        channel: 'GPay',
-        merchant: 'The Bistro',
-        description: 'Dinner',
-        category: TransactionCategory.food,
-        date: now.subtract(const Duration(days: 5, hours: 6)),
-        isSplit: true,
-      ),
-    ];
-
+  void _loadFromStorage() {
+    final saved = _storage.getAllTransactions();
+    // Filter out any old mock transactions that may have been persisted
+    final real = saved.where((t) => !RegExp(r'^t\d+$').hasMatch(t.id)).toList();
+    if (real.length != saved.length) {
+      _storage.saveAllTransactions(real);
+    }
+    transactions.value = real..sort((a, b) => b.date.compareTo(a.date));
     _recalculate();
+  }
+
+  Future<void> addTransactions(List<Transaction> newTxns) async {
+    final existingIds = transactions.map((t) => t.id).toSet();
+    int added = 0;
+    for (final txn in newTxns) {
+      if (!existingIds.contains(txn.id)) {
+        transactions.add(txn);
+        added++;
+      }
+    }
+    if (added > 0) {
+      transactions.sort((a, b) => b.date.compareTo(a.date));
+      newSyncCount.value = added;
+      _recalculate();
+      await _saveToStorage();
+    }
+  }
+
+  Future<void> updateTransaction(Transaction txn) async {
+    final idx = transactions.indexWhere((t) => t.id == txn.id);
+    if (idx >= 0) {
+      transactions[idx] = txn;
+      _recalculate();
+      await _saveToStorage();
+    }
+  }
+
+  Future<void> setCategory(Transaction txn, TransactionCategory category) =>
+      updateTransaction(txn.copyWith(category: category));
+
+  Future<void> setIrrelevant(Transaction txn, bool irrelevant) =>
+      updateTransaction(txn.copyWith(isIrrelevant: irrelevant));
+
+  /// Re-applies contact name resolution to already-imported transactions.
+  /// Called after the contact list is loaded (e.g. on app open).
+  Future<void> resolvePayees() async {
+    final contacts = ContactService();
+    if (!contacts.hasContacts) return;
+    var changed = false;
+    for (var i = 0; i < transactions.length; i++) {
+      final t = transactions[i];
+      final name = contacts.resolveName(t.merchant);
+      if (name != null && name != t.merchant) {
+        transactions[i] = t.copyWith(merchant: name);
+        changed = true;
+      }
+    }
+    if (changed) {
+      transactions.refresh();
+      await _saveToStorage();
+    }
+  }
+
+  Future<void> _saveToStorage() async {
+    await _storage.saveAllTransactions(transactions.toList());
+  }
+
+  void clearNewSyncCount() {
+    newSyncCount.value = 0;
   }
 
   void _recalculate() {
@@ -152,7 +98,7 @@ class TransactionController extends GetxController {
     double lastWeek = 0;
 
     for (final t in transactions) {
-      if (t.type != PaymentType.debit) continue;
+      if (!_countsAsSpend(t)) continue;
       if (t.date.isAfter(startOfWeek)) {
         thisWeek += t.amount;
       } else if (t.date.isAfter(startOfLastWeek)) {
@@ -161,25 +107,78 @@ class TransactionController extends GetxController {
     }
 
     weeklySpending.value = thisWeek;
-    lastWeekSpending.value = lastWeek > 0 ? lastWeek : 5100;
+    lastWeekSpending.value = lastWeek;
   }
 
-  List<Transaction> get recentTransactions => transactions.take(5).toList();
+  /// A transaction counts towards spending when it's an outgoing debit that
+  /// the user hasn't flagged as irrelevant.
+  bool _countsAsSpend(Transaction t) =>
+      t.type == PaymentType.debit && !t.isIrrelevant;
+
+  List<Transaction> get recentTransactions =>
+      transactions.where((t) => !t.isIrrelevant).take(5).toList();
 
   List<Transaction> getByCategory(TransactionCategory? category) {
     if (category == null) return transactions;
     return transactions.where((t) => t.category == category).toList();
   }
 
-  double get totalDebits => transactions
-      .where((t) => t.type == PaymentType.debit)
+  bool _inRange(DateTime d, DateTimeRange? range) {
+    if (range == null) return true;
+    return !d.isBefore(range.start) && !d.isAfter(range.end);
+  }
+
+  /// Transactions within [range] (null = all), optionally filtered by category.
+  List<Transaction> filtered({
+    DateTimeRange? range,
+    TransactionCategory? category,
+    bool includeIrrelevant = true,
+  }) {
+    return transactions.where((t) {
+      if (!includeIrrelevant && t.isIrrelevant) return false;
+      if (category != null && t.category != category) return false;
+      return _inRange(t.date, range);
+    }).toList();
+  }
+
+  /// Total outgoing spend within [range] (excludes irrelevant + non-debits).
+  double spendingInRange(DateTimeRange? range) => transactions
+      .where((t) => _countsAsSpend(t) && _inRange(t.date, range))
       .fold(0.0, (sum, t) => sum + t.amount);
 
-  Map<TransactionCategory, double> get categoryBreakdown {
+  double get totalDebits => spendingInRange(null);
+
+  /// Category -> total spend within [range], sorted descending by amount.
+  Map<TransactionCategory, double> categoryBreakdown([DateTimeRange? range]) {
     final map = <TransactionCategory, double>{};
-    for (final t in transactions.where((t) => t.type == PaymentType.debit)) {
+    for (final t in transactions) {
+      if (!_countsAsSpend(t) || !_inRange(t.date, range)) continue;
       map[t.category] = (map[t.category] ?? 0) + t.amount;
     }
-    return map;
+    final entries = map.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return {for (final e in entries) e.key: e.value};
+  }
+
+  /// Total income (credits/refunds) within [range].
+  double incomeInRange(DateTimeRange? range) => transactions
+      .where((t) =>
+          (t.type == PaymentType.credit || t.type == PaymentType.refund) &&
+          !t.isIrrelevant &&
+          _inRange(t.date, range))
+      .fold(0.0, (sum, t) => sum + t.amount);
+
+  /// Daily spend totals within [range], ordered oldest -> newest. Used for the
+  /// trend chart.
+  List<MapEntry<DateTime, double>> dailySpend(DateTimeRange range) {
+    final map = <DateTime, double>{};
+    for (final t in transactions) {
+      if (!_countsAsSpend(t) || !_inRange(t.date, range)) continue;
+      final day = DateTime(t.date.year, t.date.month, t.date.day);
+      map[day] = (map[day] ?? 0) + t.amount;
+    }
+    final entries = map.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return entries;
   }
 }

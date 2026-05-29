@@ -1,23 +1,59 @@
 import 'package:flutter/material.dart';
+import 'package:hive/hive.dart';
 
-enum PaymentMode { upi, card, wallet, netBanking, cash, unknown }
+part 'transaction.g.dart';
 
-enum PaymentType { debit, credit, transfer, refund }
-
-enum TransactionCategory {
-  food,
-  transport,
-  shopping,
-  entertainment,
-  bills,
-  groceries,
-  health,
-  travel,
-  education,
-  subscriptions,
-  salary,
-  other,
+@HiveType(typeId: 3)
+enum PaymentMode {
+  @HiveField(0) upi,
+  @HiveField(1) card,
+  @HiveField(2) wallet,
+  @HiveField(3) netBanking,
+  @HiveField(4) cash,
+  @HiveField(5) unknown,
 }
+
+@HiveType(typeId: 4)
+enum PaymentType {
+  @HiveField(0) debit,
+  @HiveField(1) credit,
+  @HiveField(2) transfer,
+  @HiveField(3) refund,
+}
+
+@HiveType(typeId: 5)
+enum TransactionCategory {
+  @HiveField(0) food,
+  @HiveField(1) transport,
+  @HiveField(2) shopping,
+  @HiveField(3) entertainment,
+  @HiveField(4) bills,
+  @HiveField(5) groceries,
+  @HiveField(6) health,
+  @HiveField(7) travel,
+  @HiveField(8) education,
+  @HiveField(9) subscriptions,
+  @HiveField(10) salary,
+  @HiveField(11) other,
+  @HiveField(12) fuel,
+}
+
+/// Order categories are shown in across the UI (filters, breakdowns).
+/// `salary` is intentionally excluded from spending-oriented lists.
+const List<TransactionCategory> kCategoryDisplayOrder = [
+  TransactionCategory.food,
+  TransactionCategory.groceries,
+  TransactionCategory.transport,
+  TransactionCategory.fuel,
+  TransactionCategory.bills,
+  TransactionCategory.shopping,
+  TransactionCategory.entertainment,
+  TransactionCategory.subscriptions,
+  TransactionCategory.health,
+  TransactionCategory.travel,
+  TransactionCategory.education,
+  TransactionCategory.other,
+];
 
 extension PaymentModeDisplay on PaymentMode {
   String get label {
@@ -71,6 +107,7 @@ extension TransactionCategoryDisplay on TransactionCategory {
       case TransactionCategory.subscriptions: return 'Subscriptions';
       case TransactionCategory.salary: return 'Salary';
       case TransactionCategory.other: return 'Other';
+      case TransactionCategory.fuel: return 'Fuel';
     }
   }
 
@@ -88,6 +125,7 @@ extension TransactionCategoryDisplay on TransactionCategory {
       case TransactionCategory.subscriptions: return Icons.subscriptions_rounded;
       case TransactionCategory.salary: return Icons.account_balance_wallet_rounded;
       case TransactionCategory.other: return Icons.more_horiz_rounded;
+      case TransactionCategory.fuel: return Icons.local_gas_station_rounded;
     }
   }
 
@@ -105,26 +143,30 @@ extension TransactionCategoryDisplay on TransactionCategory {
       case TransactionCategory.subscriptions: return const Color(0xFFF59E0B);
       case TransactionCategory.salary: return const Color(0xFF10B981);
       case TransactionCategory.other: return const Color(0xFF94A3B8);
+      case TransactionCategory.fuel: return const Color(0xFFEAB308);
     }
   }
 }
 
-class Transaction {
-  final String id;
-  final double amount;
-  final PaymentType type;
-  final PaymentMode mode;
-  final String? channel;
-  final String? merchant;
-  final String? description;
-  final TransactionCategory category;
-  final DateTime date;
-  final String? rawSms;
-  final String? accountNumber;
-  final bool isSplit;
-  final String? splitGroupId;
+@HiveType(typeId: 6)
+class Transaction extends HiveObject {
+  @HiveField(0) final String id;
+  @HiveField(1) final double amount;
+  @HiveField(2) final PaymentType type;
+  @HiveField(3) final PaymentMode mode;
+  @HiveField(4) final String? channel;
+  @HiveField(5) final String? merchant;
+  @HiveField(6) final String? description;
+  @HiveField(7) final TransactionCategory category;
+  @HiveField(8) final DateTime date;
+  @HiveField(9) final String? rawSms;
+  @HiveField(10) final String? accountNumber;
+  @HiveField(11) final bool isSplit;
+  @HiveField(12) final String? splitGroupId;
+  @HiveField(15) final String? smsFingerprint;
+  @HiveField(16) final bool isIrrelevant;
 
-  const Transaction({
+  Transaction({
     required this.id,
     required this.amount,
     required this.type,
@@ -138,6 +180,8 @@ class Transaction {
     this.accountNumber,
     this.isSplit = false,
     this.splitGroupId,
+    this.smsFingerprint,
+    this.isIrrelevant = false,
   });
 
   String get displayName => merchant ?? description ?? category.label;
@@ -153,6 +197,7 @@ class Transaction {
     DateTime? date,
     bool? isSplit,
     String? splitGroupId,
+    bool? isIrrelevant,
   }) {
     return Transaction(
       id: id,
@@ -168,6 +213,8 @@ class Transaction {
       accountNumber: accountNumber,
       isSplit: isSplit ?? this.isSplit,
       splitGroupId: splitGroupId ?? this.splitGroupId,
+      smsFingerprint: smsFingerprint,
+      isIrrelevant: isIrrelevant ?? this.isIrrelevant,
     );
   }
 }

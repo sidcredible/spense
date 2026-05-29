@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../models/user.dart';
 import '../models/group.dart';
 import '../models/expense.dart';
+import '../models/transaction.dart';
 
 class LocalStorageService {
   // Box names
@@ -11,12 +12,16 @@ class LocalStorageService {
   static const String _groupsBoxName = 'groups_box';
   static const String _expensesBoxName = 'expenses_box';
   static const String _settingsBoxName = 'settings_box';
+  static const String transactionsBoxName = 'transactions_box';
+  static const String syncMetaBoxName = 'sync_meta_box';
   
   // Boxes - make them nullable for web safety
   Box<User>? _userBox;
   Box<Group>? _groupsBox;
   Box<Expense>? _expensesBox;
   Box? _settingsBox;
+  Box<Transaction>? _transactionsBox;
+  Box? _syncMetaBox;
   
   // Initialization tracking
   bool _isInitialized = false;
@@ -54,6 +59,8 @@ class LocalStorageService {
       _groupsBox = await _openBox<Group>(_groupsBoxName);
       _expensesBox = await _openBox<Expense>(_expensesBoxName);
       _settingsBox = await _openBox(_settingsBoxName);
+      _transactionsBox = await _openBox<Transaction>(transactionsBoxName);
+      _syncMetaBox = await _openBox(syncMetaBoxName);
       
       _isInitialized = true;
       print('LocalStorageService initialized successfully');
@@ -70,6 +77,10 @@ class LocalStorageService {
       if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(UserAdapter());
       if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(GroupAdapter());
       if (!Hive.isAdapterRegistered(2)) Hive.registerAdapter(ExpenseAdapter());
+      if (!Hive.isAdapterRegistered(3)) Hive.registerAdapter(PaymentModeAdapter());
+      if (!Hive.isAdapterRegistered(4)) Hive.registerAdapter(PaymentTypeAdapter());
+      if (!Hive.isAdapterRegistered(5)) Hive.registerAdapter(TransactionCategoryAdapter());
+      if (!Hive.isAdapterRegistered(6)) Hive.registerAdapter(TransactionAdapter());
     } catch (e) {
       print('Error registering adapters: $e');
     }
@@ -333,6 +344,83 @@ class LocalStorageService {
         .toList() ?? [];
   }
   
+  // Transaction operations
+  List<Transaction> getAllTransactions() {
+    if (!_isInitialized) return [];
+    if (_isWeb) return (_webStorage[transactionsBoxName] as List<Transaction>? ?? []).toList();
+    return _transactionsBox?.values.toList() ?? [];
+  }
+
+  Future<void> saveTransaction(Transaction txn) async {
+    if (!_isInitialized) await init();
+    if (_isWeb) {
+      var list = (_webStorage[transactionsBoxName] as List<Transaction>? ?? []).toList();
+      list.removeWhere((t) => t.id == txn.id);
+      list.add(txn);
+      _webStorage[transactionsBoxName] = list;
+      return;
+    }
+    await _transactionsBox?.put(txn.id, txn);
+  }
+
+  Future<void> saveAllTransactions(List<Transaction> txns) async {
+    if (!_isInitialized) await init();
+    if (_isWeb) {
+      _webStorage[transactionsBoxName] = txns;
+      return;
+    }
+    if (_transactionsBox != null) {
+      await _transactionsBox!.clear();
+      final map = {for (var t in txns) t.id: t};
+      await _transactionsBox!.putAll(map);
+    }
+  }
+
+  Future<void> clearTransactions() async {
+    if (!_isInitialized) await init();
+    if (_isWeb) {
+      _webStorage.remove(transactionsBoxName);
+      return;
+    }
+    await _transactionsBox?.clear();
+  }
+
+  // Sync meta operations
+  DateTime? getLastSyncTime() {
+    if (!_isInitialized) return null;
+    if (_isWeb) return _webStorage['lastSyncTime'] as DateTime?;
+    final millis = _syncMetaBox?.get('lastSyncTime') as int?;
+    if (millis == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(millis);
+  }
+
+  Future<void> setLastSyncTime(DateTime time) async {
+    if (!_isInitialized) await init();
+    if (_isWeb) {
+      _webStorage['lastSyncTime'] = time;
+      return;
+    }
+    await _syncMetaBox?.put('lastSyncTime', time.millisecondsSinceEpoch);
+  }
+
+  Set<String> getProcessedFingerprints() {
+    if (!_isInitialized) return {};
+    if (_isWeb) return (_webStorage['fingerprints'] as Set<String>?) ?? {};
+    final list = _syncMetaBox?.get('fingerprints') as List<dynamic>?;
+    return list?.cast<String>().toSet() ?? {};
+  }
+
+  Future<void> addFingerprints(Set<String> fps) async {
+    if (!_isInitialized) await init();
+    final existing = getProcessedFingerprints();
+    final merged = existing.union(fps);
+    if (_isWeb) {
+      _webStorage['fingerprints'] = merged;
+      return;
+    }
+    await _syncMetaBox?.put('fingerprints', merged.toList());
+  }
+
   // Clear all data (for logout)
   Future<void> clearAllData() async {
     if (!_isInitialized) await init();

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:intl/intl.dart';
 import '../../controllers/auth_controller.dart';
+import '../../controllers/sync_controller.dart';
 import '../../controllers/transaction_controller.dart';
 import '../../models/transaction.dart';
 import '../../utils/theme.dart';
+import '../sms/sms_sync_screen.dart';
 
 class ProfileTab extends StatelessWidget {
   const ProfileTab({super.key});
@@ -16,7 +19,7 @@ class ProfileTab extends StatelessWidget {
     return SafeArea(
       child: Obx(() {
         final user = authCtrl.currentUser.value;
-        final categoryBreakdown = txnCtrl.categoryBreakdown;
+        final categoryBreakdown = txnCtrl.categoryBreakdown();
 
         return CustomScrollView(
           slivers: [
@@ -115,15 +118,19 @@ class ProfileTab extends StatelessWidget {
                         onTap: () {},
                       ),
                       const Divider(height: 0),
-                      _SettingsItem(
-                        icon: Icons.sms_rounded,
-                        label: 'SMS Auto-tracking',
-                        trailing: Switch(
-                          value: user?.isSmsSyncEnabled ?? false,
-                          onChanged: (_) {},
-                          activeColor: SpenseColors.primary,
-                        ),
-                      ),
+                      Obx(() {
+                        final syncCtrl = Get.find<SyncController>();
+                        final lastSync = syncCtrl.lastSyncTime.value;
+                        final subtitle = lastSync != null
+                            ? 'Last synced ${DateFormat.yMMMd().add_jm().format(lastSync)}'
+                            : 'Scan messages for payments';
+                        return _SettingsItem(
+                          icon: Icons.sms_rounded,
+                          label: 'Sync SMS transactions',
+                          subtitle: subtitle,
+                          onTap: () => Get.to(() => const SmsSyncScreen()),
+                        );
+                      }),
                       const Divider(height: 0),
                       _SettingsItem(
                         icon: Icons.currency_rupee_rounded,

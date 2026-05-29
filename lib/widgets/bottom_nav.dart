@@ -29,31 +29,11 @@ class SpenseBottomNav extends StatelessWidget {
           height: 64,
           child: Row(
             children: [
-              _NavItem(
-                icon: Icons.home_rounded,
-                label: 'Home',
-                isSelected: currentIndex == 0,
-                onTap: () => onTap(0),
-              ),
-              _NavItem(
-                icon: Icons.account_balance_wallet_rounded,
-                label: 'Money',
-                isSelected: currentIndex == 1,
-                onTap: () => onTap(1),
-              ),
+              _NavItem(icon: Icons.home_rounded, label: 'Home', isSelected: currentIndex == 0, onTap: () => onTap(0)),
+              _NavItem(icon: Icons.account_balance_wallet_rounded, label: 'Money', isSelected: currentIndex == 1, onTap: () => onTap(1)),
               _AiOrb(onTap: onAiTap),
-              _NavItem(
-                icon: Icons.people_rounded,
-                label: 'Splits',
-                isSelected: currentIndex == 2,
-                onTap: () => onTap(2),
-              ),
-              _NavItem(
-                icon: Icons.person_rounded,
-                label: 'Me',
-                isSelected: currentIndex == 3,
-                onTap: () => onTap(3),
-              ),
+              _NavItem(icon: Icons.people_rounded, label: 'Splits', isSelected: currentIndex == 2, onTap: () => onTap(2)),
+              _NavItem(icon: Icons.person_rounded, label: 'Me', isSelected: currentIndex == 3, onTap: () => onTap(3)),
             ],
           ),
         ),
@@ -62,7 +42,7 @@ class SpenseBottomNav extends StatelessWidget {
   }
 }
 
-class _NavItem extends StatelessWidget {
+class _NavItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool isSelected;
@@ -76,40 +56,121 @@ class _NavItem extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final color = isSelected ? SpenseColors.primary : SpenseColors.textMuted;
+  State<_NavItem> createState() => _NavItemState();
+}
 
+class _NavItemState extends State<_NavItem> with SingleTickerProviderStateMixin {
+  late AnimationController _bounceCtrl;
+  late Animation<double> _bounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _bounceCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
+    _bounce = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.2).chain(CurveTween(curve: Curves.easeOut)), weight: 40),
+      TweenSequenceItem(tween: Tween(begin: 1.2, end: 0.95).chain(CurveTween(curve: Curves.easeInOut)), weight: 30),
+      TweenSequenceItem(tween: Tween(begin: 0.95, end: 1.0).chain(CurveTween(curve: Curves.easeOut)), weight: 30),
+    ]).animate(_bounceCtrl);
+  }
+
+  @override
+  void didUpdateWidget(_NavItem old) {
+    super.didUpdateWidget(old);
+    if (!old.isSelected && widget.isSelected) {
+      _bounceCtrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _bounceCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           HapticFeedback.selectionClick();
-          onTap();
+          widget.onTap();
         },
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 24, color: color),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                color: color,
-              ),
-            ),
-          ],
+        child: AnimatedBuilder(
+          animation: _bounceCtrl,
+          builder: (context, child) {
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Transform.scale(
+                  scale: widget.isSelected ? _bounce.value : 1.0,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: widget.isSelected ? SpenseColors.primary.withOpacity(0.12) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: 24,
+                      color: widget.isSelected ? SpenseColors.primary : SpenseColors.textMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 200),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: widget.isSelected ? FontWeight.w600 : FontWeight.w400,
+                    color: widget.isSelected ? SpenseColors.primary : SpenseColors.textMuted,
+                  ),
+                  child: Text(widget.label),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _AiOrb extends StatelessWidget {
+class _AiOrb extends StatefulWidget {
   final VoidCallback onTap;
-
   const _AiOrb({required this.onTap});
+
+  @override
+  State<_AiOrb> createState() => _AiOrbState();
+}
+
+class _AiOrbState extends State<_AiOrb> with SingleTickerProviderStateMixin {
+  late AnimationController _pulseCtrl;
+  late Animation<double> _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    )..repeat(reverse: true);
+    _pulse = Tween(begin: 0.85, end: 1.0).animate(
+      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -117,34 +178,35 @@ class _AiOrb extends StatelessWidget {
       child: GestureDetector(
         onTap: () {
           HapticFeedback.mediumImpact();
-          onTap();
+          widget.onTap();
         },
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [SpenseColors.primary, SpenseColors.primaryLight],
-                ),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: SpenseColors.primary.withOpacity(0.35),
-                    blurRadius: 12,
-                    offset: const Offset(0, 2),
+            AnimatedBuilder(
+              animation: _pulse,
+              builder: (context, child) {
+                return Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [SpenseColors.primary, SpenseColors.primaryLight],
+                    ),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: SpenseColors.primary.withOpacity(0.35 * _pulse.value),
+                        blurRadius: 12 + (4 * _pulse.value),
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              child: const Icon(
-                Icons.auto_awesome_rounded,
-                size: 22,
-                color: Colors.white,
-              ),
+                  child: const Icon(Icons.auto_awesome_rounded, size: 22, color: Colors.white),
+                );
+              },
             ),
           ],
         ),
